@@ -1,44 +1,72 @@
-# Claude Auto Edit for DaVinci Resolve
+# Claude Auto Edit for short films
 
-A script for DaVinci Resolve that sends your footage to Claude and builds a new edited timeline from what Claude decides.
+A first-cut assistant for narrative short films and movies in DaVinci Resolve. Claude looks at your takes, reads your film brief and shot list, and builds a new timeline with a marker on every cut that says why it's there. You and your editor take it from there.
 
-1. Select clips in the Media Pool. If you select nothing, it uses every video clip in the current bin.
-2. Run **Workspace → Scripts → Edit → claude_auto_edit**.
-3. Type what you want, for example *"60-second highlight reel, upbeat, open on the best laugh"*, then click **Edit with Claude**.
-4. A new timeline appears, named after the edit, with a marker at each cut that explains why Claude made it.
+It won't touch your footage or your existing timelines.
 
-Your original clips and timelines are never changed.
+## Pick your route
 
-## How Claude "watches" the footage
+| You have | Use |
+|---|---|
+| Resolve **Studio**, or a free version older than 21.1 | The script inside Resolve |
+| Resolve **free 21.1 or newer** | The `--folder` route, then import the timeline file |
 
-For each clip the script sends Claude:
+Blackmagic [moved Python scripting to Studio in 21.1](https://www.pugetsystems.com/blog/2026/09/10/how-davinci-resolve-free-v21-1-scripting-changes-affect-puget-bench/), so on the free version the script won't show up in the Scripts menu. Importing timelines is still free. Your version is under **DaVinci Resolve → About DaVinci Resolve**.
 
-- **A time-stamped transcript** of the speech, made locally with Whisper. This lets Claude cut on sentence boundaries and drop filler, false starts and retakes.
-- **Still frames** sampled through the clip with ffmpeg. This lets Claude judge framing and focus, and pick B-roll.
-- The clip's duration and frame rate.
+## Three stages
 
-Claude sends back an edit decision list. The script checks it (bad clip numbers are skipped and cuts are kept inside each clip) and builds the timeline. Each plan is also saved as JSON in `~/.claude_auto_edit/`.
+Editors don't jump to a finished cut, so the script doesn't either.
 
-## Install
+| Stage | What you get | Why |
+|---|---|---|
+| `selects` | The usable part of every good take, grouped by shot | You find out what you really have |
+| `assembly` | The whole story in order, too long on purpose | Missing shots show up while you can still film them |
+| `rough` | Scenes shaped for feeling and rhythm, with sound leading or trailing some cuts | Now it starts to play like a film |
 
-**1. Python packages.** Use the same Python that Resolve uses (3.10+ recommended):
+The fine cut, color, music and sound mix are yours.
 
-```bash
-pip install anthropic            # required
-pip install faster-whisper       # optional but recommended: speech transcripts
+## Name your files
+
+Claude can sort takes by scene if you name them like this:
+
+```
+S1_GIRL_08_T2.mov   scene 1, girl, shot 8, take 2
 ```
 
-**2. ffmpeg** (optional, for frames). Install it and make sure it is on your `PATH`, for example `brew install ffmpeg` or `winget install ffmpeg`.
+Other names work too, but `--scene` won't find them.
 
-**3. API key.** Get one at https://console.anthropic.com. Apps opened from the Dock or Start menu often can't see shell environment variables, so the simplest option is to save the key to a file:
+## Set up
+
+**1. Install the tools.** You need Python 3.10 or newer.
+
+```bash
+pip install anthropic
+pip install faster-whisper     # optional, only if people talk in your film
+brew install ffmpeg            # Mac. On Windows: winget install ffmpeg
+```
+
+**2. Give it access to Claude.** This uses the Claude API, which is billed separately from a Claude subscription. Get a key at https://platform.claude.com, then:
 
 ```bash
 mkdir -p ~/.claude_auto_edit && echo "sk-ant-..." > ~/.claude_auto_edit/api_key
 ```
 
-Setting `ANTHROPIC_API_KEY` also works.
+Setting `ANTHROPIC_API_KEY` works too, as does signing in with `ant auth login` ([ant CLI](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart)).
 
-**4. Copy the script** into Resolve's Scripts folder:
+**3. Write a brief.** A plain text file: what the film is about, the scenes in order, what each should feel like, and anything that must never be shown. Claude treats the story order and the rules in it as fixed. Its own ideas go in a separate list for the director.
+
+## Use it with a folder (any Resolve)
+
+```bash
+python3 claude_auto_edit.py --folder ~/Movies/film --scene 1 --stage assembly \
+  --brief brief.txt --shot-list shots.txt
+```
+
+It writes a `.otio` timeline file to `~/.claude_auto_edit/`. In Resolve, choose **File → Import → Timeline** and pick it. Don't move the footage before importing.
+
+## Use it inside Resolve (Studio)
+
+Copy `claude_auto_edit.py` here and restart Resolve:
 
 | OS | Folder |
 |---|---|
@@ -46,25 +74,44 @@ Setting `ANTHROPIC_API_KEY` also works.
 | Windows | `%APPDATA%\Blackmagic Design\DaVinci Resolve\Support\Fusion\Scripts\Edit\` |
 | Linux | `~/.local/share/DaVinciResolve/Fusion/Scripts/Edit/` |
 
-Restart Resolve. The script then appears under **Workspace → Scripts → Edit**. Progress and errors appear in **Workspace → Console**.
+Select your takes in the Media Pool, or open the bin they're in, then run **Workspace → Scripts → Edit → claude_auto_edit**. Messages appear in **Workspace → Console**.
 
-## Running from a terminal
+You can also run it from a terminal without `--folder` while Resolve is open. Set **Preferences → System → General → External scripting using** to **Local** first.
 
-With Resolve open and **Preferences → System → General → External scripting using** set to **Local**:
+## What you get
+
+- **Timeline.** Picture on V1, sound on A1 and A2 so one shot's sound can run under the next.
+- **Markers.** Blue is a normal cut. Pink is one half of a mirrored moment. Red means add a fade out there by hand.
+- **Cut sheet** (`_cut_sheet.md`). Running time, average shot length, screen time per scene and character, missing shots, ideas to pitch, and a note on every take.
+- **Plan** (`.json`). Change it and rebuild for free with `--from-plan edit_....json`.
+
+## Options
+
+| Option | What it does |
+|---|---|
+| `--stage` | `selects`, `assembly` or `rough` |
+| `--scene 2` | Use one scene's takes. Claude gets a closer look at each |
+| `--prompt "..."` | Notes for this pass, like a director would give |
+| `--target-seconds 300` | Aim for a length |
+| `--fps 24` | Timeline frame rate. The default is 30 |
+| `--from-plan file.json` | Rebuild a saved plan without calling Claude |
+| `--plan-only` | Save the plan and stop |
+| `--effort`, `--model`, `--frames-per-clip`, `--no-transcribe`, `--no-markers` | Fine control |
+
+The `CONFIG` block at the top of the script sets the defaults.
+
+## Good to know
+
+- **Claude sees stills, not motion.** It gets about 10 frames per take plus a loudness curve. It can miss a small look between two frames, so always watch the takes yourself.
+- **Your footage leaves your computer.** Still frames, transcripts, your brief and your shot list are sent to the Claude API. Check that the people in it are okay with that.
+- **Frame rate.** Film everything at the timeline's rate. The script warns about takes that don't match and about phone video with a rate that wanders.
+- **Not handled:** music, separately recorded sound, titles, color and effects.
+- **Refusals.** If a safety filter declines a request, the API retries it on a fallback model.
+
+## Tests
 
 ```bash
-python3 claude_auto_edit.py --prompt "Cut this interview down to 90 seconds" --target-seconds 90
+pip install pytest opentimelineio && pytest
 ```
 
-Options: `--effort low|medium|high|xhigh|max`, `--frames-per-clip N`, `--no-transcribe`, `--no-markers`, `--plan-only` (saves the plan without building a timeline), `--model`.
-
-## Settings
-
-The `CONFIG` block at the top of `claude_auto_edit.py` controls the defaults: the instructions, the target length, the model (`claude-opus-5-5`), the effort, the number of frames per clip, the Whisper model size, and the markers.
-
-## Notes and limits
-
-- **Cost:** each run is one API call. Frames make up most of the input, so for long projects lower `frames_per_clip` or turn frames off. The first transcription of each clip takes time, but transcripts are cached afterwards.
-- **Refusal fallback:** the script turns on the API's server-side `fallbacks: "default"`. If a safety classifier declines the request, it is retried automatically on a fallback model.
-- **What's edited:** the script cuts and arranges video clips on a single track (audio comes with them). It doesn't do color, effects, titles or music.
-- **Dialog:** the dialog uses Resolve's UI Manager. If that isn't available in your Resolve version, the script falls back to the `CONFIG` instructions. Use `--prompt` from a terminal instead.
+They need ffmpeg. They use a stand-in for Resolve, so do a quick check in the real app after changing the timeline code.
